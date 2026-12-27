@@ -168,7 +168,7 @@ func _unhandled_input(e: InputEvent) -> void:
 func _process(dt: float) -> void:
 	hud.msg.text = ""
 	if not connected:
-		hud.msg.text = "Waiting for the sim.\nRun:  python server.py monza"
+		hud.msg.text = "Starting the race..." if OS.has_feature("template") else "Waiting for the sim.\nRun:  python server.py monza"
 		return
 	if cur.is_empty():
 		return
