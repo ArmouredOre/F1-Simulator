@@ -1,0 +1,35 @@
+F1 Simulator - test build (Monza, dry)
+
+Thanks for testing! Nothing else needs installing. Your computer will warn you
+because the game isn't signed by a paid developer account. That's expected.
+
+MAC (macOS 12 or newer, Apple silicon or Intel)
+1. Unzip, then drag "F1 Simulator" into your Applications folder.
+2. Double-click it. When macOS says it can't check the app, click Done.
+3. Open System Settings > Privacy & Security, scroll down, click "Open Anyway"
+   next to F1 Simulator, then confirm with your password.
+4. From then on it opens with a normal double-click.
+
+WINDOWS (Windows 10 or 11, 64-bit)
+1. Right-click the zip > Extract All. Don't run it from inside the zip.
+2. Open the F1-Simulator folder and double-click F1-Simulator.exe.
+3. If "Windows protected your PC" appears, click "More info", then "Run anyway".
+   (If Windows 11 "Smart App Control" blocks it with no Run anyway button,
+   the game can't run on that PC for now.)
+4. If the firewall asks, you can click Cancel: the game only talks to itself.
+
+CONTROLS
+Controller: RT throttle, LT brake, left stick steer, Y DRS, B overtake,
+RB camera, Start pause, Back restart.
+Keyboard: WASD or arrows to drive, F DRS, Space overtake, C camera, P pause,
+R restart, G guide on/off, F2 graphics quality. Close the window to quit.
+It takes up to a minute to start the first time. If it runs slowly, press F2 for Low graphics.
+
+FEEDBACK (do 3-4 laps first without anyone coaching you)
+1. Did the steering feel too sharp, too slow or right, and was that on the
+   controller or the keyboard?
+2. Could you brake as gently or as hard as you wanted?
+3. Did the guide tell you what to do in time, or was it late or confusing?
+4. Where did you go off, and did you know why?
+5. Did it ever feel like the car was driving for you?
+Rough notes are fine.
