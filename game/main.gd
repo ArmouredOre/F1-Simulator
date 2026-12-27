@@ -7,8 +7,8 @@ extends Node3D
 ## Keyboard: W/S or up/down throttle/brake, A/D or left/right steer, F DRS, Space overtake, C camera,
 ## B look back, P or Esc pause, R restart, G guide line on/off, [ and ] steering sensitivity.
 ## Back to track (after a spin or when stuck): LB or Backspace.
-## Beginner assists (server default): left/right move the car across the track and the sim steers, brakes for
-## corners and never damages the car. `python server.py monza --pro` turns them off.
+## The sim turns keys and stick into steering and keeps your car inside its grip (server.py, handle);
+## `python server.py monza --pro` gives you the raw car.
 ## Sim axes: x east, y north, heading anticlockwise. Godot: (x, up, -y), so a heading is rotation.y unchanged.
 
 const HOST := "127.0.0.1"
@@ -24,9 +24,9 @@ var connected := false
 var retry := 0.0
 var prev := {}   # the last two sim states, drawn blended so 50 Hz looks smooth at any frame rate
 var cur := {}
-var steer := 0.0
 var thr := 0.0
 var brk := 0.0
+var pedals := Vector2.ZERO   # what you are pressing, throttle and brake; the sim may give the car less
 var drs := false
 var sens := 1.0   # steering sensitivity, [ and ] change it while driving; put the value you like here to keep it
 var paused := false
@@ -37,7 +37,7 @@ var last_dmg := 0.0
 
 var cars: Array[Node3D] = []
 var track: MeshInstance3D
-var guide := MeshInstance3D.new()   # beginner guide: racing line, green = throttle, yellow = lift, red = brake
+var guide := MeshInstance3D.new()   # beginner guide: racing line, green to red = how much too fast you are for that spot
 var rig := Node3D.new()
 var cam := Camera3D.new()
 var hud := {}
@@ -128,21 +128,15 @@ func controls(dt: float) -> Dictionary:
 	brk = move_toward(brk, key.call(KEY_S, KEY_DOWN), 6 * dt)
 	var t := maxf(thr, Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT))
 	var b := maxf(brk, Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT))
-	# steering: stick with a dead zone and a soft centre, or keys that wind the wheel on and snap back faster
+	# steering goes out raw: the sim winds the wheel, because how fast and how far depends on the speed and the grip
 	var stick := Input.get_joy_axis(0, JOY_AXIS_LEFT_X)
-	stick = 0.0 if absf(stick) < 0.08 else signf(stick) * pow(absf(stick), 2.0)
+	stick = 0.0 if absf(stick) < 0.08 else -signf(stick) * pow(absf(stick), 1.5)
 	var keys: float = key.call(KEY_A, KEY_LEFT) - key.call(KEY_D, KEY_RIGHT)
-	if keys != 0 or stick == 0:
-		steer = move_toward(steer, keys, (1.2 * sens if keys != 0 and signf(keys) == signf(steer) else 4.0) * dt)
-	else:
-		steer = move_toward(steer, -stick, 5 * sens * dt)
-	# full lock only at low speed, like the F1 games: at 300 km/h full stick is about 5% of lock
-	var v: float = cur.get("kmh", 0.0) / 3.6
-	var lock := minf(1.0, 340.0 * minf(sens, 1.0) / maxf(v * v, 1.0))
 	if b > 0.05:
 		drs = false   # braking closes it, as in the real car
 	var ot := Input.is_joy_button_pressed(0, JOY_BUTTON_B) or Input.is_key_pressed(KEY_SPACE)
-	return {"steer": steer * lock, "x": steer, "tb": t - b, "drs": int(drs), "ot": int(ot)}
+	pedals = Vector2(t, b)
+	return {"keys": keys, "stick": stick, "sens": sens, "thr": t, "brk": b, "drs": int(drs), "ot": int(ot)}
 
 
 func _unhandled_input(e: InputEvent) -> void:
@@ -215,13 +209,24 @@ func _process(dt: float) -> void:
 		hud.times.text += "\ndamage %d%%" % (cur.dmg * 100)
 	hud.drs.modulate = Color.GREEN if cur.drs else (Color.WHITE if drs else Color(1, 1, 1, 0.25))
 	hud.ot.modulate = Color.MAGENTA if cur.ot else Color(1, 1, 1, 0.25)
-	hud.thr.size.x = 200 * cur.thr
-	hud.brk.size.x = 200 * cur.brk
+	hud.thr.size.x = 200 * pedals.x
+	hud.brk.size.x = 200 * pedals.y
 	hud.batt.size.x = 200 * cur.batt
-	# guide cue: too fast for what is coming = brake, well under it and off the pedal = throttle
-	var cue := 0 if not guide.visible else (2 if cur.kmh > cur.target + 8 else (1 if cur.kmh < cur.target - 8 and cur.thr < 0.9 else 0))
-	hud.cue.text = ["", "THROTTLE", "BRAKE"][cue]
-	hud.cue.modulate = [Color.WHITE, Color(0.2, 0.9, 0.3), Color(1, 0.2, 0.2)][cue]
+	# guide: how far to press the brake for the corner ahead, as words and as the white mark on the brake bar
+	if track:
+		guide.material_override.set_shader_parameter("kmh", cur.kmh)
+	var slow: bool = guide.visible and cur.kmh > cur.target + 4
+	hud.need.visible = slow and cur.need > 0.1
+	hud.need.position.x = 1100 + 200 * cur.need
+	if not slow:
+		hud.cue.text = "THROTTLE" if guide.visible and cur.kmh < cur.target - 8 and pedals.x < 0.9 else ""
+		hud.cue.modulate = Color(0.2, 0.9, 0.3)
+	elif cur.need <= 0.1:
+		hud.cue.text = "LIFT"
+		hud.cue.modulate = Color(1, 0.9, 0.2)
+	else:
+		hud.cue.text = "TOUCH THE BRAKE" if cur.need < 0.35 else ("BRAKE" if cur.need < 0.5 else "BRAKE HARD")
+		hud.cue.modulate = Color(1, 0.7, 0.1).lerp(Color(1, 0.15, 0.1), clampf((cur.need - 0.25) / 0.3, 0, 1))
 	if cur.done:
 		hud.msg.text = "CRASHED\npress R / Back to restart"
 	elif paused:
@@ -240,8 +245,10 @@ func clock(t: float) -> String:
 func build_car(col: Color) -> Node3D:
 	var car := Node3D.new()
 	var front: Array[Node3D] = []
-	if ResourceLoader.exists("res://car.glb"):
-		var model: Node3D = load("res://car.glb").instantiate()
+	var doc := GLTFDocument.new()
+	var gltf := GLTFState.new()
+	if doc.append_from_file("res://car.glb", gltf) == OK:   # read at run time, so it works before the editor imports it
+		var model: Node3D = doc.generate_scene(gltf)
 		model.rotation.y = MODEL_YAW
 		car.add_child(model)
 		for name in ["wheel_fl", "wheel_fr"]:
@@ -320,22 +327,25 @@ func build_track(t: Dictionary) -> void:
 	# guide ribbon on the racing line, just above the road
 	var gt := SurfaceTool.new()
 	gt.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var pace := [Color(0.1, 0.9, 0.25, 0.7), Color(1.0, 0.85, 0.1, 0.7), Color(1.0, 0.15, 0.1, 0.8)]
 	for i in n:
 		var l0: float = t.line[i]
 		var l1: float = t.line[(i + 1) % n]
-		gt.set_color(pace[int(t.pace[i])])
+		gt.set_uv(Vector2(t.v[i] * 3.6, 0))
 		for v in [at.call(i, l0 - 0.3, 0.03), at.call(i + 1, l1 + 0.3, 0.03), at.call(i + 1, l1 - 0.3, 0.03),
 				at.call(i, l0 - 0.3, 0.03), at.call(i, l0 + 0.3, 0.03), at.call(i + 1, l1 + 0.3, 0.03)]:
 			gt.add_vertex(v)
-	var gm := StandardMaterial3D.new()
-	gm.vertex_color_use_as_albedo = true
-	gm.vertex_color_is_srgb = true
-	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	gm.cull_mode = BaseMaterial3D.CULL_DISABLED
-	gt.set_material(gm)
 	guide.mesh = gt.commit()
+	var sh := Shader.new()   # code first, then attach: Godot 4.7 ignores code set afterwards
+	sh.code = """shader_type spatial;
+render_mode unshaded, cull_disabled;
+uniform float kmh;
+void fragment() {
+	float over = kmh - UV.x;   // green at the guide's speed, yellow 20 km/h over, red 70 over
+	ALBEDO = mix(mix(vec3(0.01, 0.8, 0.05), vec3(1.0, 0.7, 0.01), clamp(over / 20.0, 0.0, 1.0)), vec3(1.0, 0.02, 0.01), clamp((over - 20.0) / 50.0, 0.0, 1.0));
+	ALPHA = 0.75;
+}"""
+	guide.material_override = ShaderMaterial.new()
+	guide.material_override.shader = sh
 
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
@@ -357,7 +367,9 @@ func build_track(t: Dictionary) -> void:
 	for i in pts.size():
 		pts[i] = (pts[i] - map_mid) * Vector2(map_scale, -map_scale)
 	map_line.points = pts
-	hud.track.text = str(t.track).to_upper() + ("   beginner assists" if t.assist else "   pro")
+	hud.track.text = str(t.track).to_upper() + ("" if t.assist else "   pro")
+	if has_node("World"):   # scenery, game/world.gd
+		$World.build(t)
 
 
 func build_hud() -> void:
@@ -395,6 +407,10 @@ func build_hud() -> void:
 	hud.thr = bar.call(Vector2(1100, 810), Color(0.2, 0.85, 0.3))
 	hud.brk = bar.call(Vector2(1100, 828), Color(0.9, 0.2, 0.2))
 	hud.batt = bar.call(Vector2(1100, 846), Color(1.0, 0.8, 0.1))
+	hud.need = ColorRect.new()
+	hud.need.size = Vector2(4, 16)
+	hud.need.position.y = 825
+	hud.brk.get_parent().add_child(hud.need)
 	hud.cue = label.call(Vector2(0, 180), 44, "")
 	hud.cue.size = Vector2(1600, 60)
 	hud.cue.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
