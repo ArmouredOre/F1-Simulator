@@ -1,8 +1,8 @@
-# Push a tag like v0.1.0 to build the Mac and Windows zips and attach them to a GitHub release.
+# Publish a release on GitHub (new tag like v0.1.0): this builds the Mac and Windows zips and attaches them to it.
 name: release
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
 permissions:
   contents: write
 jobs:
@@ -15,6 +15,6 @@ jobs:
           python-version: "3.13"
       - run: pip install -r requirements.txt
       - run: ./build.sh ${{ github.ref_name }}
-      - run: gh release create ${{ github.ref_name }} dist/*.zip PLAY.txt --title "${{ github.ref_name }}" --notes-file PLAY.txt
+      - run: gh release upload ${{ github.ref_name }} dist/*.zip PLAY.txt
         env:
           GH_TOKEN: ${{ github.token }}
