@@ -1,17 +1,19 @@
 extends Node3D
 ## Everything that is only looks: sky and clouds, sunlight, global illumination, the wet mirror road, trackside
 ## objects drawn with instancing, and the car paint. main.gd calls build(t) with the track message; the rest reads
-## main's `cur`, `cars` and `track`. F2 / D-pad left-right = Low / Medium / High, F3 / D-pad up-down = render resolution
-## (both saved). Godot -- --gfx=low also sets the preset.
-## Low is for integrated graphics (Intel Iris Xe class): flat clouds, sky light only, no screen-space effects,
-## 77% render scale with FSR. Medium adds volumetric clouds, SSAO, screen-space GI and reflections. High adds SDFGI
+## main's `cur`, `cars` and `track`. F2 / D-pad left-right = Low / Medium / High, F3 / D-pad up-down = render resolution,
+## F4 / left stick click = 60 or 30 fps cap (all saved; Low and 60 by default). Godot -- --gfx=low also sets the preset.
+## Low is for integrated graphics (Intel Iris Xe class): flat clouds, sky light only, no screen-space effects or bloom,
+## 77% render scale with FSR. Medium adds volumetric clouds, SSAO, bloom and wet-road reflections. Tree crowns cast
+## shadows on High only. High adds SDFGI
 ## (real-time global illumination), volumetric fog, 4 shadow splits and more trees further away.
 
 const NAMES := ["Low", "Medium", "High"]
 const SPONSORS := [Color(0.9, 0.1, 0.1), Color(0.05, 0.25, 0.7), Color(0.95, 0.75, 0.05), Color(0.1, 0.1, 0.1),
 		Color(0.0, 0.55, 0.35), Color(0.95, 0.45, 0.05), Color(0.95, 0.95, 0.95)]
 
-var quality := 1
+var quality := 0     # Low by default: it keeps laptops cool
+var fps := 60        # frame cap, 60 or 30 (F4 / left stick click); fewer frames = less heat
 var res_scale := 0.0   # 3D render resolution; 0 = the preset's default
 const SCALES := [0.5, 0.6, 0.7, 0.77, 0.85, 1.0]
 var main: Node3D
@@ -30,8 +32,10 @@ func _ready() -> void:
 	await main.ready   # main makes the environment, sun and grass in its own _ready, after ours
 	var cfg := ConfigFile.new()
 	cfg.load("user://graphics.cfg")
-	quality = cfg.get_value("gfx", "quality", 1)
-	res_scale = cfg.get_value("gfx", "scale", 0.0)
+	if cfg.get_value("gfx", "v", 1) >= 2:   # settings saved before Low became the default are dropped once
+		quality = cfg.get_value("gfx", "quality", 0)
+		res_scale = cfg.get_value("gfx", "scale", 0.0)
+		fps = cfg.get_value("gfx", "fps", 60)
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--gfx="):
 			quality = maxi(0, NAMES.find(a.substr(6).capitalize()))
@@ -102,15 +106,19 @@ func _unhandled_input(e: InputEvent) -> void:
 		res_scale = SCALES[(res + 1) % SCALES.size()]
 	elif j == JOY_BUTTON_DPAD_UP or j == JOY_BUTTON_DPAD_DOWN:
 		res_scale = SCALES[clampi(res + (1 if j == JOY_BUTTON_DPAD_UP else -1), 0, SCALES.size() - 1)]
+	elif k == KEY_F4 or j == JOY_BUTTON_LEFT_STICK:
+		fps = 90 - fps
 	else:
 		return
 	var cfg := ConfigFile.new()
 	cfg.set_value("gfx", "quality", quality)
 	cfg.set_value("gfx", "scale", res_scale)
+	cfg.set_value("gfx", "fps", fps)
+	cfg.set_value("gfx", "v", 2)
 	cfg.save("user://graphics.cfg")
 	apply()
 	var size := get_viewport().get_visible_rect().size * render_scale()
-	popup("GRAPHICS  %s\nRESOLUTION  %d%%   (%dx%d)\n\nD-pad  ←/→ quality   ↑/↓ resolution" % [NAMES[quality].to_upper(), render_scale() * 100, size.x, size.y])
+	popup("GRAPHICS  %s\nRESOLUTION  %d%%   (%dx%d)\nFRAME CAP  %d FPS\n\nD-pad  ←/→ quality   ↑/↓ resolution\nleft stick click  frame cap" % [NAMES[quality].to_upper(), render_scale() * 100, size.x, size.y, fps])
 
 
 var pop: PanelContainer
@@ -155,13 +163,14 @@ func render_scale() -> float:
 
 func apply() -> void:
 	var q := quality
+	Engine.max_fps = fps
 	sky.set_shader_parameter("steps", [0, 12, 28][q])
 	env.ssao_enabled = q >= 1
-	env.ssil_enabled = q == 1
+	env.ssil_enabled = false   # screen-space bounce light cost Medium a lot for a faint look; High has SDFGI
 	env.sdfgi_enabled = q == 2
-	env.ssr_enabled = q >= 1   # real reflections in the wet road; Low reflects only the sky
+	env.ssr_enabled = q == 2   # real reflections in the wet road (Medium turns them on only in the rain); Low reflects only the sky
 	env.ssr_max_steps = [16, 48, 96][q]
-	env.glow_enabled = true   # bloom: bright sun, sparks and wet highlights bleed light
+	env.glow_enabled = q >= 1   # bloom: bright sun, sparks and wet highlights bleed light
 	env.glow_intensity = 0.8
 	env.glow_bloom = [0.0, 0.04, 0.08][q]
 	env.glow_hdr_threshold = 1.0
@@ -196,6 +205,7 @@ func _process(dt: float) -> void:
 		sun.light_energy = lerpf(1.4, 0.3, wet)
 		env.fog_density = lerpf(0.0003, 0.003, wet)
 		env.fog_light_color = Color(0.68, 0.76, 0.86).lerp(Color(0.5, 0.52, 0.55), wet)
+		env.ssr_enabled = quality == 2 or (quality == 1 and wet > 0.1)   # a dry road is too rough to mirror anything
 	particles(dt)
 
 
@@ -453,8 +463,9 @@ func build_props() -> void:
 	var round_crown := crown_mesh(rng, Vector3(3.6, 3.2, 3.6), [60, 90, 130][q], 3.0, leaf)
 	var poplar := crown_mesh(rng, Vector3(1.7, 5.5, 1.7), [40, 60, 90][q], 2.4, leaf)
 	var pick := func(arr: Array, want: bool) -> Array: return range(arr.size()).filter(func(k): return (k % 3 == 0) == want).map(func(k): return arr[k])
-	multi(round_crown, pick.call(trunks, false).map(func(x): return Transform3D(x.basis, x.origin + x.basis.y * 7.5)), pick.call(greens, false), far)
-	multi(poplar, pick.call(trunks, true).map(func(x): return Transform3D(x.basis, x.origin + x.basis.y * 8.5)), pick.call(greens, true).map(func(g): return g * 0.8), far)
+	# leafy crown shadows were the biggest single cost on Low and Medium (about 100k extra shadow triangles a frame)
+	multi(round_crown, pick.call(trunks, false).map(func(x): return Transform3D(x.basis, x.origin + x.basis.y * 7.5)), pick.call(greens, false), far, q == 2)
+	multi(poplar, pick.call(trunks, true).map(func(x): return Transform3D(x.basis, x.origin + x.basis.y * 8.5)), pick.call(greens, true).map(func(g): return g * 0.8), far, q == 2)
 
 	# catch fence: posts every 6 m (instanced) and one see-through mesh strip each side
 	var posts := []
